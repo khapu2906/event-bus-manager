@@ -25,12 +25,16 @@
 		"README.md"
 	],
 	"scripts": {
-		"build": "tsup"
+		"build": "tsup",
+		"test:integration": "npm run build && vitest run",
+		"typecheck": "tsc --noEmit"
 	},
 	"devDependencies": {
 		"@types/node": "^25.9.1",
+		"pg": "^8.16.0",
 		"tsup": "^8.5.1",
-		"typescript": "^6.0.3"
+		"typescript": "^6.0.3",
+		"vitest": "^4.1.7"
 	},
 	"dependencies": {
 		"@event-bus-manager/core": "^0.2.2",
