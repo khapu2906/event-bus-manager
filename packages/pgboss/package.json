@@ -1,6 +1,6 @@
 {
 	"name": "@event-bus-manager/pgboss",
-	"version": "0.2.2",
+	"version": "0.2.3",
 	"description": "PgBoss transport for Event Bus",
 	"repository": {
 		"type": "git",
@@ -25,12 +25,18 @@
 		"README.md"
 	],
 	"scripts": {
-		"build": "tsup"
+		"build": "tsup",
+		"prepack": "node -e \"for (const f of ['index.js','index.mjs','index.d.ts','index.d.mts']) if (!require('fs').existsSync('dist/' + f)) { console.error('dist/' + f + ' is missing: run npm run build before packing'); process.exit(1) }\"",
+		"prepublishOnly": "npm run build",
+		"test:integration": "npm run build && vitest run",
+		"typecheck": "tsc --noEmit"
 	},
 	"devDependencies": {
 		"@types/node": "^25.9.1",
+		"pg": "^8.16.0",
 		"tsup": "^8.5.1",
-		"typescript": "^6.0.3"
+		"typescript": "^6.0.3",
+		"vitest": "^4.1.7"
 	},
 	"dependencies": {
 		"@event-bus-manager/core": "^0.2.2",
