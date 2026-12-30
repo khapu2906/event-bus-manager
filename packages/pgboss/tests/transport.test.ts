@@ -3,7 +3,7 @@ import { createEvent, defineEvent, resolveCoreConfig } from "@event-bus-manager/
 import type { DomainEvent, EventBusRole, EventHandler } from "@event-bus-manager/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PgBossEventBus } from "../src/index";
-import { createDatabase, startProcess, waitFor } from "./helpers";
+import { createDatabase, createProxy, startProcess, waitFor } from "./helpers";
 
 const Ping = defineEvent<{ n: number }>("qa.ping", "v1");
 
@@ -185,6 +185,68 @@ describe("PgBossEventBus against a real Postgres", () => {
 		const expected = ids.flatMap((id) => [`Audit ${id}`, `Mail ${id}`]).sort();
 		expect(handled().map((m) => `${m.handler} ${m.id}`).sort()).toEqual(expected);
 		expect(await db.queues()).toHaveLength(2);
+	});
+
+	it("survives losing Postgres, reports it and resumes on its own", async () => {
+		const proxy = await createProxy(db.url);
+		const consumer = launch({ url: proxy.url, role: "consumer", handlers: [stub("Mail")] });
+		await consumer.ready();
+		const publisher = createBus("publisher");
+		publisher.registerRemoteHandler(stub("Mail"));
+		await publisher.start();
+		const handled = (id: string) =>
+			consumer.messages.some((m) => m.type === "handled" && m.id === id);
+		const errors = () => consumer.messages.filter((m) => m.type === "error");
+
+		const before = createEvent(Ping, { n: 1 });
+		await publisher.publish(before);
+		await waitFor(() => handled(before.id));
+
+		await proxy.cut();
+		const during = createEvent(Ping, { n: 2 });
+		await publisher.publish(during);
+		await waitFor(() => errors().length > 0 || consumer.exitCode() !== null, 15_000);
+		await new Promise((resolve) => setTimeout(resolve, 5000));
+		expect(consumer.exitCode(), consumer.stderr()).toBeNull();
+		expect(errors()[0]!.message).toMatch(/^pg-boss error/);
+		expect(handled(during.id)).toBe(false);
+
+		await proxy.restore();
+		await waitFor(() => handled(during.id));
+		const after = createEvent(Ping, { n: 3 });
+		await publisher.publish(after);
+		await waitFor(() => handled(after.id));
+		await consumer.stop();
+		await proxy.cut();
+	});
+
+	it("retries a subscribe() made while Postgres is unreachable", async () => {
+		const proxy = await createProxy(db.url);
+		const errors: string[] = [];
+		const bus = new PgBossEventBus(
+			resolveCoreConfig({
+				type: "pgboss",
+				connectionString: proxy.url,
+				events: "*",
+				workers: "*",
+			}),
+			{ info: () => {}, warn: () => {}, error: (message) => void errors.push(message) },
+		);
+		buses.push(bus);
+		await bus.start();
+
+		await proxy.cut();
+		const { handler, received } = recorder("Late");
+		bus.subscribe(handler);
+		await waitFor(() => errors.some((m) => m.includes("Late")), 15_000);
+		await expect(bus.publish(createEvent(Ping, { n: 0 }))).rejects.toThrow();
+
+		await proxy.restore();
+		await bus.publish(createEvent(Ping, { n: 1 }));
+		await waitFor(() => received.length === 1);
+		await bus.stop();
+		buses.pop();
+		await proxy.cut();
 	});
 
 	it("derives distinct, deterministic names even where UTF-8 would not", () => {

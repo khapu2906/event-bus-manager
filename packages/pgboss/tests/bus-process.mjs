@@ -7,6 +7,11 @@ const say = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
 const bus = new PgBossEventBus(
 	resolveCoreConfig({ type: "pgboss", role, connectionString: url, events: "*", workers: "*" }),
+	{
+		info: () => {},
+		warn: () => {},
+		error: (message) => say({ type: "error", message }),
+	},
 );
 for (const handler of handlers) {
 	bus.subscribe({

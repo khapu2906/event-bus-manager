@@ -7,16 +7,23 @@ import {
 	registerEventBus,
 } from "@event-bus-manager/core";
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { PgBoss, type Job } from "pg-boss";
 
 export interface PgBossEventBusConfig extends EventBusConfig {
 	connectionString?: string;
 }
 
+/** How long to wait before trying again to register a late subscriber. */
+const REGISTER_RETRY_MS = 2000;
+
 export class PgBossEventBus extends CoreEventBus {
 	private boss: PgBoss;
 	/** Queues this instance has already made sure exist. */
 	private readonly ensuredQueues = new Map<string, Promise<void>>();
+
+	/** Bumped by stop(), so that pending registration retries give up. */
+	private generation = 0;
 
 	constructor(
 		protected override config: PgBossEventBusConfig,
@@ -27,6 +34,13 @@ export class PgBossEventBus extends CoreEventBus {
 			throw new Error("PgBossEventBus requires config.connectionString");
 		}
 		this.boss = new PgBoss(config.connectionString);
+		// pg-boss reports lost connections and failed polls as "error" events, and
+		// Node ends the process if nobody listens. Its pool reconnects and its
+		// workers keep polling, so reporting the error is all that is needed.
+		this.boss.on("error", (error: Error & { queue?: string }) => {
+			const queue = error.queue ? ` (queue ${error.queue})` : "";
+			this.logger.error(`pg-boss error${queue}: ${error.message}`);
+		});
 	}
 
 	/**
@@ -64,6 +78,7 @@ export class PgBossEventBus extends CoreEventBus {
 	}
 
 	async stop(): Promise<void> {
+		this.generation += 1;
 		await this.boss.stop();
 		this.ensuredQueues.clear();
 		this.started = false;
@@ -87,7 +102,26 @@ export class PgBossEventBus extends CoreEventBus {
 		_key: string,
 		handler: EventHandler,
 	): void {
-		if (this.started) void this._registerWorker(handler);
+		if (this.started) void this._registerLateWorker(handler);
+	}
+
+	/**
+	 * subscribe() on a running bus has no caller to report a failure to, so log
+	 * it and try again until it works or the bus is stopped.
+	 */
+	private async _registerLateWorker(handler: EventHandler): Promise<void> {
+		const generation = this.generation;
+		while (generation === this.generation) {
+			try {
+				await this._registerWorker(handler);
+				return;
+			} catch (error) {
+				this.logger.error(
+					`Could not register handler ${handler.handlerName}, will retry: ${error}`,
+				);
+				await delay(REGISTER_RETRY_MS, undefined, { ref: false });
+			}
+		}
 	}
 
 	/** Same settings for publisher and consumer, whoever creates the queue. */

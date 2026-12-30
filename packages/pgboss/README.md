@@ -38,6 +38,14 @@ Renaming an event, version or handler therefore means a new queue.
 
 A queue is created by whichever side needs it first, so events published before any consumer has started are kept until one does (subject to pg-boss's retention period). The publisher's database user needs the right to create pg-boss queues. A publisher also keeps filling the queue of a handler that no longer has a consumer.
 
+## Connection loss
+Losing Postgres (restart, failover, network) does not stop the process. pg-boss's errors go to the bus logger's `error`, and workers pick up again by themselves once the database is reachable. While it is not:
+- `publish()` rejects; handle it, or publish through an outbox;
+- `start()` rejects;
+- a `subscribe()` on an already started bus is logged and retried every 2 seconds.
+
+A job that was running when the connection was lost may be delivered again after it expires (pg-boss default: 15 minutes), or end up `failed` if it has no retries left, so keep handlers idempotent.
+
 ## Testing
 Integration tests need a real Postgres whose user may `CREATE DATABASE`:
 
