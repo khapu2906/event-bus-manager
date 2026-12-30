@@ -187,6 +187,16 @@ describe("PgBossEventBus against a real Postgres", () => {
 		expect(await db.queues()).toHaveLength(2);
 	});
 
+	it("derives distinct, deterministic names even where UTF-8 would not", () => {
+		const name = (eventName: string) =>
+			(createBus() as unknown as { _queueName(h: object): string })._queueName(stub("h", eventName));
+		// Lone surrogates both become U+FFFD when encoded as UTF-8.
+		expect(name("\ud800")).not.toBe(name("\ud801"));
+		expect(name("a@v1")).toBe(name("a@v1"));
+		// Pinned: a change here orphans jobs already stored under the old name.
+		expect(name("qa.ping")).toBe("qa.ping/v1/h.0c7a606bea9e0d3e8bbd4262eb67b319");
+	});
+
 	it("keeps look-alike, unusual and very long names on their own queues", async () => {
 		const long = "x".repeat(3000);
 		const names: Array<[string, string, string]> = [
@@ -199,8 +209,6 @@ describe("PgBossEventBus against a real Postgres", () => {
 			["a@b", "c", "h"],
 			["a", "b@c", "h"],
 			["đơn hàng 'mới'; drop--", "v 1", "h:*?"],
-			["\ud800", "v1", "h"],
-			["\ud801", "v1", "h"],
 			[`${long}1`, "v1", "h"],
 			[`${long}2`, "v1", "h"],
 		];

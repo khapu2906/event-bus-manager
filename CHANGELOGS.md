@@ -2,6 +2,20 @@
 
 All notable changes across the `event-bus-manager` packages. Grouped by package; format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### `@event-bus-manager/pgboss`
+
+**Fixed**
+- The bus could not start with any handler, and publishing to a remote handler failed: queue names were `name@version--handler`, and pg-boss does not accept `@`. Queues are now named `name/version/handler.<hash>` (see the package README). No published version (0.1.1 to 0.2.2) could create a queue under the old name, so there are no jobs to migrate.
+- Publishing before any consumer had ever started failed with `Queue ... does not exist`. The publisher now creates the queue if it is missing.
+
+**Changed**
+- A consumer re-applies its handler's retry settings to the queue on every start (`updateQueue`), including to a queue that already existed.
+
+**Added**
+- Integration tests against a real Postgres (`npm run test:integration`).
+
 ## 2026-08-17
 
 ### `@event-bus-manager/core` 0.2.2
